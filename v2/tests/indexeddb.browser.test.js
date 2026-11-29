@@ -364,3 +364,114 @@ test("real Chromium recovers from a blocked IndexedDB upgrade without leaking th
     await new Promise(resolveClose => server.close(resolveClose));
   }
 });
+
+
+test("real Chromium handles an aborted write transaction without damaging existing records", async () => {
+  const { server, url } = await startServer();
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage();
+    await page.goto(url + "/v2/");
+    const result = await page.evaluate(async () => {
+      const { createIndexedDbStorage } = await import("/v2/src/storage.js");
+      const { createVaultManager } = await import("/v2/src/vault.js");
+      const dbName = "tad-browser-abort-" + crypto.randomUUID();
+      const storage = createIndexedDbStorage({ name: dbName });
+      const manager = createVaultManager({ storage });
+      await manager.initialise("Transaction-abort-test-passphrase-2026!");
+      await manager.save("stable-record", { value: "must survive aborted write" });
+
+      const originalTransaction = IDBDatabase.prototype.transaction;
+      let abortNextWrite = true;
+      IDBDatabase.prototype.transaction = function (...args) {
+        const tx = originalTransaction.apply(this, args);
+        if (abortNextWrite && args[1] === "readwrite") {
+          abortNextWrite = false;
+          tx.abort();
+        }
+        return tx;
+      };
+      let abortedWriteRejected = false;
+      try { await storage.putRecord({ id: "interrupted-record", ciphertext: "not-written" }); }
+      catch { abortedWriteRejected = true; }
+      finally { IDBDatabase.prototype.transaction = originalTransaction; }
+
+      const stable = await manager.get("stable-record");
+      const interrupted = await manager.get("interrupted-record");
+      await manager.save("after-abort", { value: "database remains usable" });
+      const afterAbort = await manager.get("after-abort");
+      await storage.close();
+      const deletion = indexedDB.deleteDatabase(dbName);
+      await new Promise(resolve => { deletion.onsuccess = deletion.onerror = resolve; });
+      return { abortedWriteRejected, stable, interrupted, afterAbort };
+    });
+    assert.equal(result.abortedWriteRejected, true, "an aborted transaction must reject its write");
+    assert.deepEqual(result.stable, { value: "must survive aborted write" });
+    assert.equal(result.interrupted, null, "an aborted record must not appear");
+    assert.deepEqual(result.afterAbort, { value: "database remains usable" });
+  } finally {
+    if (browser) await browser.close();
+    await new Promise(resolveClose => server.close(resolveClose));
+  }
+});
+
+test("real Chromium keeps a locked vault closed when an in-flight save finishes", async () => {
+  const { server, url } = await startServer();
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage();
+    await page.goto(url + "/v2/");
+    const result = await page.evaluate(async () => {
+      const { createIndexedDbStorage } = await import("/v2/src/storage.js");
+      const { createVaultManager } = await import("/v2/src/vault.js");
+      const dbName = "tad-browser-lock-race-" + crypto.randomUUID();
+      const baseStorage = createIndexedDbStorage({ name: dbName });
+      let signalPutStarted;
+      let releasePut;
+      const putStarted = new Promise(resolve => { signalPutStarted = resolve; });
+      const putGate = new Promise(resolve => { releasePut = resolve; });
+      const storage = {
+        readDescriptor: () => baseStorage.readDescriptor(),
+        writeDescriptor: value => baseStorage.writeDescriptor(value),
+        getRecord: id => baseStorage.getRecord(id),
+        deleteRecord: id => baseStorage.deleteRecord(id),
+        listRecords: () => baseStorage.listRecords(),
+        close: () => baseStorage.close(),
+        async putRecord(record) {
+          signalPutStarted();
+          await putGate;
+          return baseStorage.putRecord(record);
+        }
+      };
+      const manager = createVaultManager({ storage });
+      await manager.initialise("Lock-race-test-passphrase-2026!");
+      const pendingSave = manager.save("during-lock", { private: "encrypted before storage" });
+      await putStarted;
+      manager.lock();
+      releasePut();
+      let saveRejectedAfterLock = false;
+      try { await pendingSave; } catch (error) {
+        saveRejectedAfterLock = /locked during this operation/i.test(error.message);
+      }
+      let readWhileLockedRejected = false;
+      try { await manager.get("during-lock"); } catch {
+        readWhileLockedRejected = true;
+      }
+      await manager.unlock("Lock-race-test-passphrase-2026!");
+      const savedAfterLock = await manager.get("during-lock");
+      await baseStorage.close();
+      const deletion = indexedDB.deleteDatabase(dbName);
+      await new Promise(resolve => { deletion.onsuccess = deletion.onerror = resolve; });
+      return { saveRejectedAfterLock, readWhileLockedRejected, savedAfterLock };
+    });
+    assert.equal(result.saveRejectedAfterLock, true, "an operation crossing the lock boundary must not report success");
+    assert.equal(result.readWhileLockedRejected, true, "the locked manager must not expose data after the pending write");
+    assert.deepEqual(result.savedAfterLock, { private: "encrypted before storage" },
+      "a save already committed as ciphertext may persist, but must remain inaccessible until a fresh unlock");
+  } finally {
+    if (browser) await browser.close();
+    await new Promise(resolveClose => server.close(resolveClose));
+  }
+});
