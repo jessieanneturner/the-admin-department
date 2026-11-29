@@ -31,7 +31,8 @@
       <section class="content" id="view" aria-live="polite"></section>
     </main>
   </div>
-  <script>
+  <script type="module">
+    import { mountVaultLock } from "./src/lock-screen.js";
     const departments=[
       ["Today","⌂","A gentle overview of what needs your attention."],
       ["Calendar","▦","Appointments, birthdays and dates to remember."],
@@ -78,6 +79,8 @@
     document.getElementById("searchButton").addEventListener("click",()=>alert("Search will be connected after the secure data foundation is in place."));
     document.getElementById("mobileMenu").addEventListener("click",()=>{const menu=document.querySelector(".sidebar");menu.style.display=menu.style.display==="flex"?"none":"flex";menu.style.position="absolute";menu.style.zIndex="5";menu.style.width="min(290px,85vw)";menu.style.minHeight="calc(100vh - 54px)";});
     renderNav();renderView();
+    const tadVault = await mountVaultLock({ onUnlocked: () => renderView() });
+    window.tadVault = tadVault;
     if ("serviceWorker" in navigator) { window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {})); }
   </script>
 </body>
