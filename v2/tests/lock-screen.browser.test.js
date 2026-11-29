@@ -32,8 +32,15 @@ test("first-run setup, recovery ceremony, manual lock and passphrase unlock work
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext();
     const page = await context.newPage();
+    const browserErrors = [];
+    page.on("pageerror", error => browserErrors.push(error.message));
+    page.on("console", message => { if (message.type() === "error") browserErrors.push(message.text()); });
     await page.goto(url + "/v2/");
-    await page.getByRole("heading", { name: "Create your private space." }).waitFor();
+    try {
+      await page.getByRole("heading", { name: "Create your private space." }).waitFor({ timeout: 8000 });
+    } catch (error) {
+      throw new Error("Vault setup screen did not appear. Browser errors: " + browserErrors.join(" | ") + ". " + error.message);
+    }
 
     const passphrase = "Browser-only-lock-test-passphrase-2026!";
     await page.locator("#tad-new-pass").fill(passphrase);
