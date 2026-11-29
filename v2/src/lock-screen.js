@@ -20,6 +20,7 @@ export async function mountVaultLock({ onUnlocked = () => {} } = {}) {
   const style = document.createElement("style");
   style.textContent = `
     #tad-vault-gate{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:22px;background:#f6f3ec;color:#302d28;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+    #tad-vault-gate[hidden]{display:none}
     #tad-vault-gate *{box-sizing:border-box}
     .tad-gate-card{width:min(100%,440px);background:#fffefa;border:1px solid #e4ded2;border-radius:18px;padding:clamp(24px,6vw,38px);box-shadow:0 18px 60px #302d2818}
     .tad-gate-mark{width:31px;height:38px;border:1.5px solid #263f33;border-radius:4px;margin-bottom:22px;position:relative}
